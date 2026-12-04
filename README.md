@@ -51,3 +51,11 @@ Android and iOS GPS/compass, alarm sound/volume, wake lock and screen suspension
 - https://www.nmea.org/nmea-2000.html
 - https://armada.defensa.gob.es/ihm/Aplicaciones/Catalogo/CatalogoWeb.html
 - https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/
+
+## Operation mode
+
+Operation reserves a separate, resizable area for Leaflet: portrait keeps the map between compact instruments and controls, landscape gives the map the larger column. Entering requests GPS. The blue position marker and auto-centring require a recent, accurate fix; dragging pauses map following without stopping GPS or recording. Use **Centrar GPS** to resume following.
+
+By default, entering Operation starts a local track only after a reliable position arrives. Cancel while waiting or stop using the track button. The Bitácora checkbox disables future automatic starts. Tracks started in Operation are stopped and saved on exit; a track already active beforehand remains active. Export GPX explicitly from Bitácora. The PWA does not promise tracking with the screen locked or the browser suspended.
+
+Map tiles require internet. The map shows a retry control if tiles are unavailable; GPS and local data remain separate. This does not add offline nautical charts or change routing/safety acceptance requirements.

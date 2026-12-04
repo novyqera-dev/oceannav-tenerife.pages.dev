@@ -101,3 +101,15 @@ test('track points stay recoverable for GPX when browser storage fails',async()=
  assert.equal(w.eval('track.length'),1);
  await new Promise(resolve=>setImmediate(resolve));dom.window.close();
 });
+test('both cockpit needles show GPS course and disappear when the fix expires',async()=>{
+ const dom=setup(),w=dom.window,d=w.document;gps(w,{heading:215,speed:5});
+ for(const id of ['needle','opNeedle']){
+  const needle=d.getElementById(id);
+  assert.equal(needle.style.transform,'rotate(215deg)');
+  assert.equal(needle.style.transformOrigin,'120px 120px');
+  assert.equal(needle.style.visibility,'visible');
+ }
+ w.eval('pos.time=Date.now()-30000;refreshHud()');
+ for(const id of ['needle','opNeedle'])assert.equal(d.getElementById(id).style.visibility,'hidden');
+ await new Promise(resolve=>setImmediate(resolve));dom.window.close();
+});

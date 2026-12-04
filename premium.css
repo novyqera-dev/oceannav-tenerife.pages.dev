@@ -5,3 +5,56 @@
 #proAlarm{position:fixed;z-index:1200;left:8px;right:8px;top:5px;padding:12px 16px;border:2px solid #e7a080;border-radius:10px;background:#6a201a;color:#fff;box-shadow:0 8px 30px #0008;font-weight:700;font-size:13px}#proAlarm[hidden]{display:none}body:has(#proAlarm:not([hidden])) header{padding-top:65px}.operation:has(#proAlarm:not([hidden])) #opHud{padding-top:70px}.view>.card{margin-bottom:10px}#diveList li{padding:8px 0}#diveList button{margin:5px}.night #proAlarm{background:#39120b;color:#e3a089;border-color:#9b4f34}
 .hud-values small,.hud-values b{display:block}.operation .hud-values{grid-template-columns:1fr 1fr;align-items:start}.operation .hud-actions{background:var(--panel)}.operation .hud-values small{line-height:1.5}.operation .hud-values b{line-height:1.1;margin:5px 0}.night .speedbar{background:#31100c}.night .op-compass svg,.night .compass svg{filter:grayscale(1) brightness(.65) sepia(1) saturate(5) hue-rotate(320deg)}.night .leaflet-tile-pane{filter:grayscale(1) sepia(1) saturate(4) hue-rotate(320deg) brightness(.32)}.night #exitOperation{background:#170805;border-color:#512218;color:#e3a089}
 @media(max-width:699px){.operation #opHud{inset:env(safe-area-inset-top) 0 auto;width:100%;max-height:54dvh;grid-template-columns:minmax(0,1fr) 112px}.operation #navigate{top:var(--hud-height,240px);left:0;right:0;bottom:64px;width:100%}.operation #exitOperation{left:50%;right:auto;transform:translateX(-50%);width:auto;bottom:calc(8px + env(safe-area-inset-bottom))}.operation .op-details{grid-template-columns:repeat(3,minmax(0,1fr))}.hud-values small{font-size:10px}.metrics{grid-template-columns:1fr minmax(100px,1.4fr) 1fr}.metric b{font-size:18px}.card{padding:10px}header>.row>div{flex-basis:100%}header .row>button{font-size:13px;min-width:100px}.nav button{font-size:11px}.operation .hud-values b{font-size:32px}}
+
+/* Give Leaflet its own sized grid cell, rather than layering fixed offsets. */
+#operationControls{display:none}
+body.operation{
+  position:fixed;inset:0;width:100%;height:100vh;height:100dvh;
+  overflow:hidden;margin:0;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);
+  display:grid;grid-template:"alarm" auto "hud" auto "map" minmax(0,1fr) "controls" auto/minmax(0,1fr);
+}
+body.operation .view:not(#navigate){display:none}
+body.operation #proAlarm:not([hidden]){grid-area:alarm;position:static;margin:2px;max-height:17dvh;overflow:auto}
+body.operation #navigate{
+  grid-area:map;display:block;position:relative;inset:auto;width:auto;height:auto;
+  min-width:0;min-height:0;max-width:none;padding:0;margin:0;overflow:hidden;
+}
+body.operation #map{display:block;position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;border:0;border-radius:0;background:#17394c}
+body.operation .leaflet-control-layers{margin-top:10px!important}
+body.operation #opHud{
+  grid-area:hud;position:relative;inset:auto;width:auto;max-height:32dvh;overflow:auto;
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(78px,108px);align-items:start;
+  padding:6px;gap:6px;pointer-events:auto;
+}
+body.operation:has(#proAlarm:not([hidden])) #opHud{padding-top:6px}
+body.operation #opHud .hud-card{min-width:0}
+body.operation #opHud .op-compass{width:100%;height:auto;max-width:108px}
+body.operation #opGpsStatus{grid-column:1/-1;margin:0;font-size:12px;color:var(--ink)}
+body.operation #operationControls{
+  grid-area:controls;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;
+  padding:5px;background:var(--bg);z-index:1001;min-width:0
+}
+body.operation #operationControls button{width:100%;min-width:0;padding:4px 2px;min-height:44px;font-size:clamp(10px,2.7vw,15px);line-height:1.15;overflow-wrap:anywhere}
+body.operation #operationControls #exitOperation{
+  display:block;position:static;inset:auto;transform:none;width:100%;border-radius:8px;
+}
+body.operation #opTrackBtn[aria-pressed="true"]{font-weight:750;border-color:var(--orange)}
+.oceannav-current-position{
+  border:3px solid white;border-radius:50%;background:#137cdb;
+  box-shadow:0 0 0 3px #11395a99;
+}
+
+@media (orientation:landscape) and (min-width:620px){
+  body.operation{grid-template:"map alarm" auto "map hud" minmax(0,1fr) "map controls" auto/minmax(0,7fr) minmax(208px,3fr)}
+  body.operation #opHud{max-height:none;align-content:start;grid-template-columns:minmax(0,1fr)}
+  body.operation #opHud .op-compass{max-width:105px;margin:auto}
+  body.operation #operationControls{grid-template-columns:repeat(3,minmax(0,1fr))}
+  body.operation #operationControls button{font-size:12px}
+}
+#opMapStatus{display:none}
+body.operation #opMapStatus:not([hidden]){
+  position:absolute;display:flex;align-items:center;gap:6px;max-width:calc(100% - 65px);width:max-content;
+  left:8px;top:8px;z-index:900;padding:4px 5px 4px 8px;border-radius:8px;
+  background:var(--panel);color:var(--ink);border:1px solid var(--line);font-size:12px;
+}
+body.operation #opMapStatus button{margin:0;padding:4px 6px;min-height:44px}

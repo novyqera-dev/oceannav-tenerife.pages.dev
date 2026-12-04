@@ -11,7 +11,7 @@ test('offline overlay rejects bad coordinates, unsupported geometry and missing 
 test('Signal K stale position is not renewed by a later speed-only message',async()=>{const dom=setup(),w=dom.window;let now=Date.now();w.testDelta={context:'vessels.urn:mrn:imo:mmsi:123456789',updates:[{timestamp:new Date(now-25000).toISOString(),values:[{path:'navigation.position',value:{latitude:28.01,longitude:-16.67}}]}]};w.eval('consumeDelta(testDelta)');const previous=w.eval('[...traffic.values()][0].time');w.testDelta.updates=[{timestamp:new Date(now).toISOString(),values:[{path:'navigation.speedOverGround',value:5}]}];w.eval('consumeDelta(testDelta)');assert.equal(w.eval('[...traffic.values()][0].time'),previous);await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
 test('missing meteo/AI credentials cause no public provider request and local copilot works',async()=>{const dom=setup(),w=dom.window;w.document.getElementById('copilotQuestion').value='estado del fondeo';w.eval('askLocalCopilot()');assert.ok(w.document.getElementById('copilotProvider').textContent.includes('sin IA'));await assert.rejects(w.eval("weatherRequest('weather')"),/acceso/);await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
 test('invalid stored arrays fall back; local storage failures are visible',async()=>{const dom=setup({waypoints:{bad:'data'},diveSites:{bad:'data'}}),w=dom.window;assert.equal(w.document.querySelectorAll('#wpSelect option').length,1);w.Storage.prototype.setItem=()=>{throw Error('Quota')};assert.equal(w.eval("store('x',{})"),false);assert.ok(w.document.getElementById('storageWarning').textContent.includes('No se han podido guardar'));await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
-test('saved route restores geometry offline and always clears route review',async()=>{const dom=setup(),w=dom.window;w.eval('multiPoints=[{lat:28,lng:-16},{lat:28.01,lng:-16}];multiPath=[...multiPoints];saveMulti();clearMulti();loadMulti()');assert.equal(w.eval('multiPath.length'),2);assert.equal(w.document.getElementById('routeReviewed').checked,false);assert.ok(w.document.getElementById('multiStatus').textContent.includes('Sin verificación actual'));await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
+test('saved route restores geometry offline and always clears route review',async()=>{const dom=setup(),w=dom.window;w.eval('routeOrigin={lat:28,lng:-16};routeDestination={lat:28.01,lng:-16};syncRoute();multiPath=[...multiPoints];saveMulti();clearMulti();loadMulti()');assert.equal(w.eval('multiPath.length'),2);assert.equal(w.document.getElementById('routeReviewed').checked,false);assert.ok(w.document.getElementById('multiStatus').textContent.includes('Sin verificación actual'));await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
 test('sensor orientation stays distinct from COG and expires independently',async()=>{const dom=setup(),w=dom.window;gps(w,{heading:90});w.eval('readOrientation({absolute:true,alpha:180});refreshHud()');assert.equal(w.document.getElementById('course').textContent,'90°');assert.ok(w.document.getElementById('opSensor').textContent.startsWith('180°'));w.eval('sensorTime=Date.now()-6000;refreshHud()');assert.equal(w.document.getElementById('opSensor').textContent,'—');await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
 test('stored active MOB is restored but an anchor watch must be armed again',async()=>{const dom=setup({mob:{lat:28,lng:-16,time:Date.now(),accuracy:5,active:true},anchor:{lat:28,lng:-16,radius:60}}),w=dom.window;assert.equal(w.eval('mob.active'),true);assert.equal(w.eval('anchor'),null);assert.ok(w.document.getElementById('anchorStatus').textContent.includes('vuelve a activar'));await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
 test('depth query uses the numeric EMODnet mean layer; RGB colour bands never become depth',async()=>{const dom=setup(),w=dom.window;let queried='';w.fetch=async u=>{queried=String(u);return{text:async()=>"Depth = -344.3999938964844"}};assert.equal(await w.eval('wmsDepth(L.latLng(28,-16))'),-344.3999938964844);assert.ok(queried.includes('QUERY_LAYERS=emodnet:mean&'));w.fetch=async()=>({text:async()=> 'RED_BAND = 91.0\nGREEN_BAND = 162.0'});assert.equal(await w.eval('wmsDepth(L.latLng(28,-16))'),null);await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
@@ -112,4 +112,74 @@ test('both cockpit needles show GPS course and disappear when the fix expires',a
  w.eval('pos.time=Date.now()-30000;refreshHud()');
  for(const id of ['needle','opNeedle'])assert.equal(d.getElementById(id).style.visibility,'hidden');
  await new Promise(resolve=>setImmediate(resolve));dom.window.close();
+});
+
+function mapTap(w,lat,lng){w.eval("map.fire('click',{latlng:{lat:"+lat+",lng:"+lng+"}})")}
+function points(w){return JSON.parse(w.eval('JSON.stringify(multiPoints)')).map(x=>[x.lat,x.lng])}
+test('operation route controls set manual endpoints, append multiple ordered waypoints, and cancel map selection',async()=>{
+ const dom=setup(),w=dom.window,d=w.document;
+ clickOperation(w,'enterOperation');clickOperation(w,'opRouteBtn');
+ assert.equal(d.getElementById('opRouteBtn').getAttribute('aria-expanded'),'true');
+ clickOperation(w,'routeMapDestination');mapTap(w,28,-16.6);
+ clickOperation(w,'routeMapStart');mapTap(w,28,-16.7);
+ clickOperation(w,'routeMapWaypoint');mapTap(w,28.01,-16.68);mapTap(w,28.01,-16.65);
+ assert.deepEqual(points(w),[[28,-16.7],[28.01,-16.68],[28.01,-16.65],[28,-16.6]]);
+ assert.equal(d.querySelectorAll('#routePoints li').length,4);
+ assert.equal(d.getElementById('followBtn').getAttribute('aria-pressed'),'false');
+ assert.equal(w.eval('!!draftLayer'),true);
+ d.querySelector('button[aria-label="Subir WP 2"]').click();
+ assert.deepEqual(points(w),[[28,-16.7],[28.01,-16.65],[28.01,-16.68],[28,-16.6]]);
+ d.querySelector('button[aria-label="Mover WP 1"]').click();mapTap(w,28.02,-16.65);
+ assert.deepEqual(points(w)[1],[28.02,-16.65]);
+ clickOperation(w,'routeMapWaypoint');clickOperation(w,'closeRouteEditor');mapTap(w,28.02,-16.61);
+ assert.equal(points(w).length,4);
+ assert.equal(d.getElementById('opRouteBtn').getAttribute('aria-expanded'),'false');
+ await new Promise(resolve=>setImmediate(resolve));dom.window.close();
+});
+test('GPS origin waits for a reliable fix, preserves destination and stops, and manual selection cancels waiting',async()=>{
+ const dom=setup(),w=dom.window;clickOperation(w,'routeMapDestination');mapTap(w,28,-16.6);
+ clickOperation(w,'routeMapWaypoint');mapTap(w,28.01,-16.65);clickOperation(w,'routeGpsStart');
+ assert.equal(w.eval('routeGPSPending'),true); const now=Date.now();
+ gps(w,{lat:28,lng:-16.7,accuracy:200,time:now-2});assert.equal(w.eval('routeOrigin'),null);
+ gps(w,{lat:28,lng:-16.7,time:now-1});assert.deepEqual(points(w),[[28,-16.7],[28.01,-16.65],[28,-16.6]]);
+ w.eval('pos.time=Date.now()-40000');clickOperation(w,'routeGpsStart');clickOperation(w,'routeMapStart');mapTap(w,28.02,-16.72);
+ gps(w,{lat:28,lng:-16.73});assert.deepEqual(points(w)[0],[28.02,-16.72]);
+ await new Promise(resolve=>setImmediate(resolve));dom.window.close();
+});
+test('ETA starts only on demand; planned estimate uses each leg and cruise speed without GPS',async()=>{
+ const dom=setup(),w=dom.window,d=w.document;
+ clickOperation(w,'routeMapStart');mapTap(w,28,-16.7);clickOperation(w,'routeMapDestination');mapTap(w,28,-16.6);
+ assert.equal(d.getElementById('opEta').textContent,'Desactivado');
+ clickOperation(w,'opEtaBtn');const direct=parseInt(d.getElementById('opRemaining').textContent);
+ clickOperation(w,'routeMapWaypoint');mapTap(w,28.3,-16.65);
+ assert.match(d.getElementById('routeEtaInfo').textContent,/línea recta por tramos, no es una ruta segura/);
+ assert.ok(d.getElementById('opRemaining').textContent.includes('h'));
+ assert.ok(direct>0);
+ d.getElementById('etaCruiseKn').value='0';w.eval('refreshHud()');assert.equal(d.getElementById('opEta').textContent,'—');
+ clickOperation(w,'routeEtaBtn');assert.equal(d.getElementById('opEta').textContent,'Desactivado');
+ assert.equal(d.getElementById('opEtaBtn').getAttribute('aria-pressed'),'false');
+ await new Promise(resolve=>setImmediate(resolve));dom.window.close();
+});
+test('active route ETA uses GPS, pauses on stationary or stale fix, and does not undo chart review',async()=>{
+ const dom=setup(),w=dom.window,d=w.document;const t=Date.now();gps(w,{lat:28,lng:-16.7,speed:5,time:t-2});
+ w.eval('multiPath=[{lat:28,lng:-16.7},{lat:28,lng:-16.6}];startJourney()');
+ assert.equal(w.eval('journey.active'),false);
+ d.getElementById('routeReviewed').checked=true;w.eval('startJourney()');clickOperation(w,'opEtaBtn');
+ assert.match(d.getElementById('routeEtaInfo').textContent,/velocidad GPS y distancia restante/);
+ gps(w,{lat:28,lng:-16.69,speed:0,time:t-1});assert.equal(d.getElementById('opEta').textContent,'—');
+ gps(w,{lat:28,lng:-16.68,speed:5,time:t});w.eval('pos.time=Date.now()-40000;refreshHud()');
+ assert.match(d.getElementById('routeEtaInfo').textContent,/no hay GPS reciente/);
+ clickOperation(w,'opEtaBtn');assert.equal(w.eval('journey.active'),true);
+ await new Promise(resolve=>setImmediate(resolve));dom.window.close();
+});
+test('a saved draft restores endpoints and waypoints without reviving active ETA or review',async()=>{
+ const dom=setup(),w=dom.window,d=w.document;
+ clickOperation(w,'routeMapStart');mapTap(w,28,-16.7);clickOperation(w,'routeMapDestination');mapTap(w,28,-16.6);
+ clickOperation(w,'routeMapWaypoint');mapTap(w,28.03,-16.67);w.eval('saveMulti()');
+ const copy=JSON.parse(w.localStorage.getItem('oceannav-multiRoute'));
+ const reopened=setup({multiRoute:copy}),q=reopened.window;q.eval('loadMulti()');
+ assert.deepEqual(points(q),[[28,-16.7],[28.03,-16.67],[28,-16.6]]);
+ assert.equal(q.document.getElementById('routeReviewed').checked,false);
+ assert.equal(q.document.getElementById('opEta').textContent,'Desactivado');
+ await new Promise(resolve=>setImmediate(resolve));dom.window.close();reopened.window.close();
 });

@@ -78,3 +78,30 @@ body.operation #operationControls button{border-radius:7px}
 #needle,#opNeedle{transition:none;filter:drop-shadow(0 0 5px #7ed4f599)}
 body.operation .op-compass{border:1px solid var(--edge);box-shadow:0 0 26px #6acaf52b}
 @media(min-width:400px) and (max-width:620px){.brand-lockup h1{white-space:nowrap}.brand-actions{flex-wrap:nowrap}.brand-actions #normalTheme{font-size:11px}}
+
+/* Explicit route actions shared between the map and cockpit. */
+.route-edit-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.95rem}
+.route-editor-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:6px 0}
+.route-editor-buttons button,#closeRouteEditor{padding:5px 7px;min-height:44px;margin:0;font-size:12px}
+#closeRouteEditor{display:none}
+.route-editor-buttons button[aria-pressed=true],#opEtaBtn[aria-pressed=true],#routeEtaBtn[aria-pressed=true]{border:2px solid var(--aqua)}
+#routePoints{font-size:.8rem;margin:.4em 0;overflow-wrap:anywhere}
+#routePoints:empty{display:none}
+#routePickStatus{margin:.45rem 0 0}
+#routeEtaInfo{overflow-wrap:anywhere}
+body.operation #opEtaNote:not([hidden]){grid-column:1/-1;color:var(--ink);font-size:11px;line-height:1.2;margin:0;padding:2px 5px}
+
+body.operation.operation-route-open #navigate > #routePlanner{
+  display:block;position:absolute;inset:auto 8px 8px 8px;max-height:52%;overflow:auto;z-index:910;
+  width:auto;margin:0;padding:7px;opacity:.98;
+}
+body.operation #routePlanner > :not(#routeEditor){display:none!important}
+body.operation #closeRouteEditor{display:inline-block}
+body.operation #routePoints{max-height:4rem;overflow:auto}
+body.operation #operationControls{grid-template-columns:repeat(6,minmax(0,1fr))}
+@media(orientation:landscape) and (min-width:620px){
+  body.operation #operationControls{grid-template-columns:repeat(3,minmax(0,1fr))}
+  body.operation.operation-route-open #navigate > #routePlanner{max-width:520px;max-height:51%}
+}
+.route-eta-speed{display:flex;align-items:center;gap:8px;margin:.45rem 0;font-size:12px}
+.route-eta-speed input{width:5.5rem;padding:5px 8px;min-height:36px;margin:0}

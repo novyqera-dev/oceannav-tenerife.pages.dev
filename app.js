@@ -11,6 +11,7 @@ function toggleOperation(){
   const entering=!operationActive();
   document.body.classList.remove('map-full');
   if(!entering){
+    toggleOperationRoute(false);
     operationAutoPending=false;
     if(operationTrackOwned&&tracking) stopTrack();
     operationTrackOwned=false;
@@ -64,7 +65,7 @@ window.addEventListener('online',()=>{if(operationActive())retryOperationMap()})
 if(navigator.onLine===false)setOperationMapStatus('Sin conexión: el mapa base no se descarga.');
 
 let gpsMarker=L.marker([28.01,-16.67],{interactive:false,icon:L.divIcon({className:'oceannav-current-position',iconSize:[18,18],iconAnchor:[9,9]})}),probe=L.marker([28.01,-16.67],{draggable:true,icon:L.divIcon({className:'probe',iconSize:[24,24]})}).addTo(map),trackLine=L.polyline([],{color:'#35d6c4',weight:4}).addTo(map);
-probe.on('dragend',()=>probeDepth(probe.getLatLng()));map.on('click',e=>{if(routePick){addMulti(e.latlng);return}probe.setLatLng(e.latlng);probeDepth(e.latlng)});
+probe.on('dragend',()=>probeDepth(probe.getLatLng()));map.on('click',e=>{if(routePick){applyRoutePoint(e.latlng);return}probe.setLatLng(e.latlng);probeDepth(e.latlng)});
 function showView(id,btn){document.body.classList.remove('map-full');document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b===btn));if(id==='navigate')setTimeout(()=>map.invalidateSize(),80);if(id==='sea')loadSea()}function toggleMapFull(){document.body.classList.toggle('map-full');setTimeout(()=>map.invalidateSize(),120)}
 function startGPS(){
   if(!navigator.geolocation){gpsState='unsupported';renderTrackControls();return}
@@ -75,6 +76,7 @@ function startGPS(){
       gpsState=e.code===1?'denied':'waiting';
       if(e.code===1){
         navigator.geolocation.clearWatch(watch);watch=null;pos=null;
+        if(routeGPSPending){routeGPSPending=false;routeUI('Permiso GPS denegado. Puedes marcar la salida en el mapa.');}
         operationAutoPending=false;
       }
       refreshHud();
@@ -90,6 +92,7 @@ function fix(p){
   const firstUsable=!map._hasGPS&&OceanCore.fresh(next);
   pos=next;
   gpsState='ready';
+  if(routeGPSPending&&OceanCore.fresh(pos))setRouteOriginFromGPS();
   if(OceanCore.fresh(pos)){
     gpsMarker.setLatLng(pos).addTo(map);
     if(firstUsable){
@@ -187,20 +190,137 @@ let seaData=null;
 function chart(id,series,unit,target){series=series.filter(x=>Number.isFinite(x.v));if(series.length<2){document.getElementById(id).replaceChildren();return}let svg=document.getElementById(id),w=340,h=190,p=28,min=Math.min(...series.map(x=>x.v)),max=Math.max(...series.map(x=>x.v)),span=(max-min)||1;let xy=i=>[p+i*(w-p-8)/(series.length-1),h-p-(series[i].v-min)*(h-p-18)/span];let pts=series.map((x,i)=>xy(i).join(',')).join(' ');svg.innerHTML='<path class="gridline" d="M '+p+' '+(h-p)+' H '+(w-8)+' M '+p+' 18 V '+(h-p)+'"/><path d="M '+pts.replaceAll(' ',',L ')+'"/><text x="'+p+'" y="14">'+max.toFixed(2)+' '+unit+'</text><text x="'+p+'" y="'+(h-10)+'">'+min.toFixed(2)+' '+unit+'</text><text x="'+(w-80)+'" y="'+(h-10)+'">'+series[0].time.slice(11,16)+'–'+series.at(-1).time.slice(11,16)+'</text>';svg.onpointermove=e=>{let r=svg.getBoundingClientRect(),i=Math.max(0,Math.min(series.length-1,Math.round((e.clientX-r.left)/r.width*(series.length-1))));let a=xy(i);svg.querySelector('.dot')?.remove();svg.insertAdjacentHTML('beforeend','<circle class="chart-dot dot" cx="'+a[0]+'" cy="'+a[1]+'" r="5"/>');target(series[i])};}
 function fmt(t){return new Date(t.endsWith('Z')?t:t+'Z').toLocaleString('es-ES',{weekday:'short',hour:'2-digit',minute:'2-digit',timeZone:'Atlantic/Canary'})}
 function loadSea(){let ll=pos||{lat:28.01,lng:-16.67};document.getElementById('seaStatus').textContent='Actualizando modelo marino para Tenerife Sur…';weatherRequest('marine').then(d=>{let q=d.hourly,n=Math.min(72,q.time.length),rows=[];for(let i=0;i<n;i++)rows.push({time:q.time[i],wave:q.wave_height[i],dir:q.wave_direction[i],period:q.wave_period[i],wind:q.wind_wave_height[i],swell:q.swell_wave_height[i],current:q.ocean_current_velocity[i],currentDir:q.ocean_current_direction[i],level:q.sea_level_height_msl[i]});seaData=rows;document.getElementById('seaStatus').innerHTML='<b class="ok">Actualizado:</b> '+fmt(rows[0].time)+' · punto de modelo marino más próximo. Toca las curvas para ver la hora exacta.';chart('waveChart',rows.map(x=>({time:x.time,v:x.wave})),'m',x=>document.getElementById('waveDetail').innerHTML='<b>'+fmt(x.time)+'</b> · ola significativa '+x.v.toFixed(2)+' m');chart('tideChart',rows.map(x=>({time:x.time,v:x.level})),'m',x=>document.getElementById('tideDetail').innerHTML='<b>'+fmt(x.time)+'</b> · nivel modelado '+x.v.toFixed(2)+' m (referencia nivel medio global)');let ex=[];for(let i=1;i<rows.length-1;i++){if([rows[i-1].level,rows[i].level,rows[i+1].level].every(Number.isFinite)&&((rows[i].level>rows[i-1].level&&rows[i].level>rows[i+1].level)||(rows[i].level<rows[i-1].level&&rows[i].level<rows[i+1].level)))ex.push(rows[i])}document.getElementById('extrema').innerHTML=ex.slice(0,8).map(x=>'<tr><td>'+fmt(x.time)+'</td><td>'+(x.level>rows[Math.max(0,rows.indexOf(x)-1)].level?'Máximo estimado':'Mínimo estimado')+'</td><td>'+x.level.toFixed(2)+' m</td></tr>').join('')||'<tr><td colspan="3">Sin extremos resueltos por el modelo.</td></tr>';document.getElementById('marineTable').innerHTML=rows.filter((_,i)=>i%6===0).slice(0,12).map(x=>'<tr><td>'+fmt(x.time)+'</td><td>'+(Number.isFinite(x.wave)?x.wave.toFixed(2):'—')+' m · '+Math.round(x.dir)+'°</td><td>'+(Number.isFinite(x.wind)?x.wind.toFixed(2):'—')+' m</td><td>'+(Number.isFinite(x.swell)?x.swell.toFixed(2):'—')+' m</td><td>'+(Number.isFinite(x.period)?x.period.toFixed(1):'—')+' s</td><td>'+(Number.isFinite(x.current)?x.current.toFixed(1):'—')+' km/h · '+Math.round(x.currentDir)+'°</td></tr>').join('')}).catch(()=>document.getElementById('seaStatus').textContent='No se pudo cargar el modelo marino. Comprueba la conexión.')}
-let routePick=false,multiPoints=[],multiPath=[],multiLayer=null,multiMarkers=[],routeVersion=0,multiIndex=1;
-function routeUI(){document.getElementById('routePickStatus').textContent=routePick?'Modo edición: toca el mapa para añadir puntos.':'Modo edición desactivado.';let list=document.getElementById('routePoints');list.replaceChildren();multiMarkers.forEach(m=>map.removeLayer(m));multiMarkers=[];multiPoints.forEach((p,i)=>{let li=document.createElement('li');li.textContent=(i===0?'Salida':i===multiPoints.length-1?'Destino':'WP '+i)+' · '+p.lat.toFixed(5)+', '+p.lng.toFixed(5)+' ';for(let [label,fn] of [['↑',()=>moveMulti(i,-1)],['↓',()=>moveMulti(i,1)],['Mover',()=>{routePick=true;replacePoint=i;routeUI()}],['×',()=>{multiPoints.splice(i,1);invalidateMulti();routeUI()}]]){let b=document.createElement('button');b.textContent=label;b.onclick=fn;li.append(b)}list.append(li);multiMarkers.push(L.circleMarker(p,{radius:6,color:'#fff',fillColor:'#1684a4',fillOpacity:1}).bindTooltip(String(i+1)).addTo(map))})}
-let replacePoint=null;
+let routePick=null,routeOrigin=null,routeDestination=null,routeStops=[],routeGPSPending=false,etaEnabled=false;
+let multiPoints=[],multiPath=[],multiLayer=null,draftLayer=null,multiMarkers=[],routeVersion=0,multiIndex=1;
+function toggleOperationRoute(force){
+  const show=typeof force==='boolean'?force:!document.body.classList.contains('operation-route-open');
+  document.body.classList.toggle('operation-route-open',show);
+  document.getElementById('opRouteBtn').setAttribute('aria-expanded',String(show));
+  if(!show){routePick=null;routeGPSPending=false;routeUI();}
+}
+function routeEntries(){return [...(routeOrigin?[{kind:'origin',p:routeOrigin,label:'Salida'}]:[]),...routeStops.map((p,index)=>({kind:'replace',p,index,label:'WP '+(index+1)})),...(routeDestination?[{kind:'destination',p:routeDestination,label:'Destino'}]:[])];}
+function routeUI(message){
+  const labels={origin:'Toca el mapa para fijar la salida.',destination:'Toca el mapa para fijar el destino.',stop:'Toca el mapa para añadir un waypoint. Puedes añadir varios.',replace:'Toca el mapa para recolocar el waypoint.'};
+  const status=document.getElementById('routePickStatus');
+  status.textContent=message||(routePick?labels[routePick.kind]:routeGPSPending?'Esperando una posición GPS reciente…':'Elige un control para fijar o editar la ruta.');
+  for(const [id,kind] of [['routeMapStart','origin'],['routeMapDestination','destination'],['routeMapWaypoint','stop']])document.getElementById(id).setAttribute('aria-pressed',String(routePick?.kind===kind));
+  const list=document.getElementById('routePoints');list.replaceChildren();
+  multiMarkers.forEach(m=>map.removeLayer(m));multiMarkers=[];
+  for(const entry of routeEntries()){
+    const {p,label,kind,index}=entry,li=document.createElement('li');
+    li.textContent=label+' · '+p.lat.toFixed(5)+', '+p.lng.toFixed(5)+' ';
+    const actions=kind==='replace'?[['↑','Subir',()=>moveMulti(index,-1),index===0],['↓','Bajar',()=>moveMulti(index,1),index===routeStops.length-1]]:[];
+    actions.push(['Mover','Mover',()=>beginRoutePick(kind,index)],['×','Quitar',()=>removeRoutePoint(kind,index)]);
+    for(const [labelText,description,fn,disabled] of actions){
+      const b=document.createElement('button');b.type='button';b.textContent=labelText;b.setAttribute('aria-label',description+' '+label);b.disabled=!!disabled;b.onclick=fn;li.append(b);
+    }
+    list.append(li);multiMarkers.push(L.circleMarker(p,{radius:7,color:'#fff',fillColor:kind==='origin'?'#137cdb':kind==='destination'?'#cc7427':'#1684a4',fillOpacity:1,interactive:false}).bindTooltip(label,{permanent:true,direction:'top',offset:[0,-5]}).addTo(map));
+  }
+}
+function beginRoutePick(kind,index){
+  if(kind==='stop'&&routeStops.length>=98){routeUI('Límite de 98 waypoints. Quita uno antes de añadir otro.');return;}
+  if(kind==='replace'&&!routeStops[index])return;
+  routeGPSPending=false;
+  routePick=routePick?.kind===kind&&kind!=='replace'?null:{kind,index};
+  if(routePick&&operationActive())setFollow(false);
+  routeUI();
+  if(routePick&&!operationActive()){const el=document.getElementById('map');el.scrollIntoView?.({block:'center'});}
+}
+function syncRoute(){multiPoints=routeEntries().map(x=>x.p);}
+function drawDraftRoute(){
+  if(draftLayer){map.removeLayer(draftLayer);draftLayer=null;}
+  if(multiPoints.length>=2&&!multiPath.length){
+    draftLayer=L.polyline(multiPoints,{color:'#3499bd',weight:3,dashArray:'4 9',interactive:false}).addTo(map);
+  }
+}
 function invalidateMulti(){if(typeof invalidateJourney==='function')invalidateJourney();routeVersion++;multiPath=[];multiIndex=1;if(multiLayer){map.removeLayer(multiLayer);multiLayer=null}document.getElementById('multiStatus').textContent='Ruta modificada: vuelve a calcular.'}
-function addMulti(p){if(replacePoint!==null){multiPoints[replacePoint]={lat:p.lat,lng:p.lng};replacePoint=null}else if(multiPoints.length<100&&OceanCore.validPoint(p))multiPoints.push({lat:p.lat,lng:p.lng});invalidateMulti();routeUI()}
-function addRouteGPS(){if(!pos||Date.now()-pos.time>20000){startGPS();alert('Espera una posición GPS reciente.');return}addMulti(pos)}
-function moveMulti(i,d){let j=i+d;if(j<0||j>=multiPoints.length)return;[multiPoints[i],multiPoints[j]]=[multiPoints[j],multiPoints[i]];invalidateMulti();routeUI()}
-function clearMulti(){multiPoints=[];routePick=false;replacePoint=null;invalidateMulti();routeUI()}
-function saveMulti(){if(!store('multiRoute',{points:multiPoints,path:multiPath,margin:document.getElementById('coastMargin').value,savedAt:Date.now()}))return;document.getElementById('multiStatus').textContent='Puntos y propuesta guardados localmente para consulta offline. Revisa actualidad, margen y carta antes del seguimiento.'}
-function loadMulti(){let x=get('multiRoute',null);if(!x)return;let points,path;try{points=OceanCore.sanitizePoints(x.points);path=OceanCore.sanitizePoints(x.path||[],20000)}catch(e){document.getElementById('multiStatus').textContent='No se pudo recuperar la ruta: '+e.message;return}invalidateMulti();multiPoints=points;document.getElementById('coastMargin').value=x.margin;routeUI();if(path.length>=2){multiPath=path;multiLayer=L.polyline(path,{color:'#ffb85a',weight:4,dashArray:'8 6'}).bindTooltip('Propuesta guardada · revisión pendiente').addTo(map);map.fitBounds(multiLayer.getBounds(),{padding:[20,20]});document.getElementById('multiStatus').textContent='Propuesta recuperada '+(Number.isFinite(x.savedAt)?new Date(x.savedAt).toLocaleString('es-ES'):'sin fecha')+' · '+multiLength(path).toFixed(2)+' mn. Sin verificación actual de la costa. Revisa la carta antes de iniciar.'}refreshHud()}
+function commitRoute(message){
+  syncRoute();activeWp=null;document.getElementById('wpSelect').value='';
+  if(route){map.removeLayer(route);route=null;}
+  invalidateMulti();drawDraftRoute();routeUI(message);refreshHud();
+}
+function applyRoutePoint(p){
+  if(!routePick||!OceanCore.validPoint(p))return;
+  const {kind,index}=routePick,point={lat:p.lat,lng:p.lng};
+  if(kind==='origin')routeOrigin=point;
+  if(kind==='destination')routeDestination=point;
+  if(kind==='replace'&&routeStops[index])routeStops[index]=point;
+  if(kind==='stop'&&routeStops.length<98)routeStops.push(point);
+  if(kind!=='stop'||routeStops.length===98)routePick=null;
+  commitRoute(kind==='stop'?(routePick?'Waypoint '+routeStops.length+' añadido. Toca otra vez para añadir otro.':'Se alcanzó el límite de 98 waypoints.'):kind==='replace'?'Waypoint recolocado.':kind==='origin'?'Salida fijada en el mapa.':'Destino fijado en el mapa.');
+}
+function setRouteOriginFromGPS(){
+  if(!OceanCore.fresh(pos))return;
+  routeGPSPending=false;routePick=null;routeOrigin={lat:pos.lat,lng:pos.lng};
+  commitRoute('Salida fijada con GPS (±'+Math.round(pos.accuracy)+' m).');
+}
+function addRouteGPS(){
+  routePick=null;
+  if(OceanCore.fresh(pos)){setRouteOriginFromGPS();return;}
+  routeGPSPending=true;startGPS();
+  if(gpsState==='unsupported'){routeGPSPending=false;routeUI('GPS no disponible. Elige la salida en el mapa.');}
+  else routeUI();
+}
+function moveMulti(i,d){const j=i+d;if(j<0||j>=routeStops.length)return;routePick=null;[routeStops[i],routeStops[j]]=[routeStops[j],routeStops[i]];commitRoute();}
+function removeRoutePoint(kind,index){
+  routePick=null;routeGPSPending=false;
+  if(kind==='origin')routeOrigin=null;else if(kind==='destination')routeDestination=null;else routeStops.splice(index,1);
+  commitRoute();
+}
+function clearMulti(){routeOrigin=null;routeDestination=null;routeStops=[];routeGPSPending=false;routePick=null;commitRoute();}
+function saveMulti(){
+  const el=document.getElementById('multiStatus');
+  if(!routeOrigin||!routeDestination){el.textContent='Fija la salida y el destino antes de guardar.';return;}
+  if(!store('multiRoute',{points:multiPoints,path:multiPath,margin:document.getElementById('coastMargin').value,savedAt:Date.now()}))return;
+  el.textContent='Ruta guardada en este dispositivo. Revisa la carta antes del seguimiento.';
+}
+function loadMulti(){
+  const x=get('multiRoute',null);if(!x)return;
+  let points,path;try{points=OceanCore.sanitizePoints(x.points);path=OceanCore.sanitizePoints(x.path||[],20000);}catch{return;}
+  if(points.length<2)return;
+  routePick=null;routeGPSPending=false;routeOrigin=points[0];routeDestination=points.at(-1);routeStops=points.slice(1,-1);
+  commitRoute('Ruta guardada recuperada.');document.getElementById('coastMargin').value=x.margin||300;
+  if(path.length>=2){multiPath=path;drawDraftRoute();multiLayer=L.polyline(path,{color:'#ffb85a',weight:4,dashArray:'8 6'}).bindTooltip('Propuesta guardada · revisión pendiente').addTo(map);map.fitBounds(multiLayer.getBounds(),{padding:[20,20]});document.getElementById('multiStatus').textContent='Propuesta recuperada '+(Number.isFinite(x.savedAt)?new Date(x.savedAt).toLocaleString('es-ES'):'sin fecha')+' · '+multiLength(path).toFixed(2)+' mn. Sin verificación actual de la costa. Revisa la carta antes de iniciar.';}
+  refreshHud();
+}
+function toggleEta(){etaEnabled=!etaEnabled;for(const id of ['opEtaBtn','routeEtaBtn']){const b=document.getElementById(id);b.setAttribute('aria-pressed',String(etaEnabled));b.textContent=etaEnabled?'Desactivar ETA':'Activar ETA';}refreshHud();}
+function refreshEta(){
+  const info=document.getElementById('routeEtaInfo');
+  const label=document.getElementById('opEta'), remaining=document.getElementById('opRemaining'), note=document.getElementById('opEtaNote');
+  note.hidden=!etaEnabled;
+  const show=(summary,eta='—',duration='—')=>{if(info.textContent!==summary)info.textContent=summary;if(note.textContent!==summary)note.textContent=summary;label.textContent=eta;remaining.textContent=duration;};
+  if(!etaEnabled){show('ETA desactivado.','Desactivado');return;}
+  if(typeof journey!=='undefined'&&journey.arrived){show('Llegada registrada.','Llegada','0 min');return;}
+  const format=(seconds,source)=>{
+    const total=Math.ceil(seconds/60),h=Math.floor(total/60),min=total%60;
+    const duration=h?h+' h '+min+' min':min+' min';
+    const arrival=new Date(Date.now()+total*60000).toLocaleString('es-ES',{hour:'2-digit',minute:'2-digit',...(total>=1440?{day:'2-digit',month:'2-digit'}:{}),timeZone:'Atlantic/Canary'});
+    show('ETA '+arrival+' (Canarias) · '+duration+' · '+source,arrival,duration);
+  };
+  if(typeof journey!=='undefined'&&journey.active){
+    if(!OceanCore.fresh(pos,Date.now(),20)){show('ETA en pausa: no hay GPS reciente y fiable.');return;}
+    if(!Number.isFinite(journey.etaSeconds)){show('ETA en pausa: espera a tener velocidad GPS de al menos 0,5 kn.');return;}
+    format(journey.etaSeconds,'velocidad GPS y distancia restante de la ruta');return;
+  }
+  if(routeOrigin&&routeDestination){
+    const speed=Number(document.getElementById('etaCruiseKn').value);
+    if(!Number.isFinite(speed)||speed<.5||speed>200){show('Indica una velocidad prevista entre 0,5 y 200 kn.');return;}
+    const points=multiPath.length>=2?multiPath:multiPoints;
+    const distance=points.slice(1).reduce((sum,p,i)=>sum+OceanCore.distance(points[i],p),0);
+    if(distance<1){show('Fija puntos distintos para estimar la duración.');return;}
+    format(distance/(speed*1852/3600),speed+' kn previstos desde ahora · '+(multiPath.length>=2?'propuesta sin validar':'línea recta por tramos, no es una ruta segura'));return;
+  }
+  const wp=activeWp===null?null:typeof activeWp==='object'?activeWp:get('waypoints',[])[activeWp];
+  if(OceanCore.validPoint(wp)){
+    if(!OceanCore.fresh(pos)||!Number.isFinite(pos.speed)||pos.speed<.257222){show('ETA en pausa: espera GPS reciente y al menos 0,5 kn.');return;}
+    format(OceanCore.distance(pos,wp)/pos.speed,'velocidad GPS · distancia directa, no es una ruta segura');return;
+  }
+  show('Para estimar la llegada, fija salida y destino o selecciona un punto guardado.');
+}
 
 function multiLength(path){let m=0;for(let i=1;i<path.length;i++)m+=L.latLng(path[i-1]).distanceTo(path[i]);return m/1852}
 let coastWorker=null,coastAbort=null;
-async function calculateCoastal(){invalidateMulti();const version=routeVersion,el=document.getElementById('multiStatus');if(multiPoints.length<2){el.textContent='Añade al menos dos puntos.';return}const margin=Number(document.getElementById('coastMargin').value);if(!Number.isFinite(margin)||margin<100||margin>1000){el.textContent='Margen permitido: 100–1000 m.';return}coastAbort?.abort();coastWorker?.terminate();coastAbort=new AbortController();const timer=setTimeout(()=>coastAbort.abort(),35000);routePick=false;routeUI();el.textContent='Consultando línea costera OSM…';try{let south=Math.min(...multiPoints.map(p=>p.lat))-.06,north=Math.max(...multiPoints.map(p=>p.lat))+.06,west=Math.min(...multiPoints.map(p=>p.lng))-.06,east=Math.max(...multiPoints.map(p=>p.lng))+.06;south=Math.floor(south*100)/100;north=Math.ceil(north*100)/100;west=Math.floor(west*100)/100;east=Math.ceil(east*100)/100;if(north-south>.8||east-west>.8)throw Error('Área demasiado extensa.');const query='[out:json][timeout:25];way["natural"="coastline"]('+[south,west,north,east].join(',')+');out tags geom;';const response=await fetch('https://overpass.private.coffee/api/interpreter?data='+encodeURIComponent(query),{signal:coastAbort.signal});if(!response.ok)throw Error('Servicio costero no disponible');const data=await response.json();if(data.remark)throw Error('Línea costera incompleta');if(version!==routeVersion)return;el.textContent='Calculando propuesta experimental…';const path=await new Promise((resolve,reject)=>{let w=new Worker('./coastal-worker.js');coastWorker=w;let timeout=setTimeout(()=>{w.terminate();reject(Error('Tiempo de cálculo superado'))},15000);w.onmessage=e=>{clearTimeout(timeout);w.terminate();e.data.error?reject(Error(e.data.error)):resolve(e.data.path)};w.onerror=()=>{clearTimeout(timeout);w.terminate();reject(Error('Motor de rutas no disponible en este navegador'))};w.postMessage({id:version,points:multiPoints,elements:data.elements,margin})});if(version!==routeVersion)return;multiPath=path;multiIndex=1;if(route){map.removeLayer(route);route=null}multiLayer=L.polyline(path,{color:'#ffb85a',weight:4,dashArray:'8 6'}).bindTooltip('Propuesta experimental · no validada').addTo(map);map.fitBounds(multiLayer.getBounds(),{padding:[20,20]});el.textContent='Propuesta experimental: '+multiLength(path).toFixed(2)+' mn · margen OSM '+margin+' m. Revisa cada tramo con carta oficial: no comprueba bajos, tráfico, obstáculos ni restricciones. La línea costera puede ser incompleta.';refreshHud();}catch(e){if(version===routeVersion)el.textContent='Sin propuesta: '+(e.name==='AbortError'?'Consulta cancelada o agotada.':e.message)+' Verifica carta oficial.'}finally{clearTimeout(timer)}}
+async function calculateCoastal(){invalidateMulti();drawDraftRoute();const version=routeVersion,el=document.getElementById('multiStatus');if(!routeOrigin||!routeDestination){el.textContent='Fija la salida y el destino antes de calcular.';return}const margin=Number(document.getElementById('coastMargin').value);if(!Number.isFinite(margin)||margin<100||margin>1000){el.textContent='Margen permitido: 100–1000 m.';return}coastAbort?.abort();coastWorker?.terminate();coastAbort=new AbortController();const timer=setTimeout(()=>coastAbort.abort(),35000);routePick=null;routeGPSPending=false;routeUI();el.textContent='Consultando línea costera OSM…';try{let south=Math.min(...multiPoints.map(p=>p.lat))-.06,north=Math.max(...multiPoints.map(p=>p.lat))+.06,west=Math.min(...multiPoints.map(p=>p.lng))-.06,east=Math.max(...multiPoints.map(p=>p.lng))+.06;south=Math.floor(south*100)/100;north=Math.ceil(north*100)/100;west=Math.floor(west*100)/100;east=Math.ceil(east*100)/100;if(north-south>.8||east-west>.8)throw Error('Área demasiado extensa.');const query='[out:json][timeout:25];way["natural"="coastline"]('+[south,west,north,east].join(',')+');out tags geom;';const response=await fetch('https://overpass.private.coffee/api/interpreter?data='+encodeURIComponent(query),{signal:coastAbort.signal});if(!response.ok)throw Error('Servicio costero no disponible');const data=await response.json();if(data.remark)throw Error('Línea costera incompleta');if(version!==routeVersion)return;el.textContent='Calculando propuesta experimental…';const path=await new Promise((resolve,reject)=>{let w=new Worker('./coastal-worker.js');coastWorker=w;let timeout=setTimeout(()=>{w.terminate();reject(Error('Tiempo de cálculo superado'))},15000);w.onmessage=e=>{clearTimeout(timeout);w.terminate();e.data.error?reject(Error(e.data.error)):resolve(e.data.path)};w.onerror=()=>{clearTimeout(timeout);w.terminate();reject(Error('Motor de rutas no disponible en este navegador'))};w.postMessage({id:version,points:multiPoints,elements:data.elements,margin})});if(version!==routeVersion)return;multiPath=path;drawDraftRoute();multiIndex=1;if(route){map.removeLayer(route);route=null}multiLayer=L.polyline(path,{color:'#ffb85a',weight:4,dashArray:'8 6'}).bindTooltip('Propuesta experimental · no validada').addTo(map);map.fitBounds(multiLayer.getBounds(),{padding:[20,20]});el.textContent='Propuesta experimental: '+multiLength(path).toFixed(2)+' mn · margen OSM '+margin+' m. Revisa cada tramo con carta oficial: no comprueba bajos, tráfico, obstáculos ni restricciones. La línea costera puede ser incompleta.';refreshHud();}catch(e){if(version===routeVersion)el.textContent='Sin propuesta: '+(e.name==='AbortError'?'Consulta cancelada o agotada.':e.message)+' Verifica carta oficial.'}finally{clearTimeout(timer)}}
 
 
 let sensorHeading=null,sensorTime=0,sensorListening=false,sensorKind='',avgDistance=0,avgSeconds=0,avgLast=null;
@@ -236,6 +356,6 @@ function resizeOperation(){
 }
 if(window.ResizeObserver)new ResizeObserver(resizeOperation).observe(document.getElementById('map'));
 window.addEventListener('resize',resizeOperation);
-function refreshHud(){const put=(id,v)=>document.getElementById(id).textContent=v;put('opAvg',avgSeconds>0?(avgDistance/avgSeconds*1.943844).toFixed(1)+' kn':'—');let sensorFresh=sensorHeading!==null&&Date.now()-sensorTime<5000;let sensorText=sensorFresh?Math.round(sensorHeading)%360+'° · '+sensorKind:'—';put('opSensor',sensorText);put('normalSensor',sensorText);put('opWind',Number.isFinite(lastWeather?.wind_speed_10m)?(lastWeather.wind_speed_10m/1.852).toFixed(1)+' kn · modelo':'—');const fresh=OceanCore.fresh(pos);if(!fresh&&map.hasLayer(gpsMarker))map.removeLayer(gpsMarker);const kn=fresh&&Number.isFinite(pos.speed)&&pos.speed>=0?pos.speed*1.943844:null;const heading=fresh&&Number.isFinite(pos.course)&&kn!==null&&kn>=0.5?pos.course:null;for(const id of ['needle','opNeedle']){let el=document.getElementById(id);el.style.visibility=heading===null?'hidden':'visible';if(heading!==null){el.style.transformBox='view-box';el.style.transformOrigin='120px 120px';el.style.transform='rotate('+heading+'deg)';}}put('opSpeed',kn===null?'—':kn.toFixed(1));put('speed',kn===null?'—':kn.toFixed(1));put('opCourse',heading===null?'—':Math.round(heading)%360+'°');put('course',heading===null?'—':Math.round(heading)%360+'°');put('opHeading',heading===null?'COG no disponible':Math.round(heading)%360+'° · '+['N','NE','E','SE','S','SO','O','NO'][Math.round(heading/45)%8]);document.getElementById('opBar').style.width=(kn===null?0:Math.min(100,kn/40*100))+'%';put('opAccuracy',fresh?'±'+Math.round(pos.accuracy)+' m':'Sin señal reciente');let w=activeWp===null?null:typeof activeWp==='object'?activeWp:get('waypoints',[])[activeWp];put('opDestination',w?.name||'Sin destino');let nm=fresh&&w?L.latLng(pos.lat,pos.lng).distanceTo([w.lat,w.lng])/1852:null;put('opDistance',nm===null?'—':nm.toFixed(2)+' mn');if(multiPath.length){put('opDestination','Propuesta sin seguimiento');nm=null;put('opDistance',multiLength(multiPath).toFixed(2)+' mn total');}let hours=nm!==null&&kn!==null&&kn>=0.5?nm/kn:null;put('opRemaining',hours===null?'—':Math.floor(hours)+' h '+Math.floor(hours*60%60)+' min');put('opEta',hours===null?'—':new Date(Date.now()+hours*3600000).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit',timeZone:'Atlantic/Canary'}));put('opTrip',tracking?(trackDistance/1852).toFixed(2)+' mn':'Track inactivo');renderTrackControls();put('accuracy',fresh?Math.round(pos.accuracy):'—');if(typeof refreshProfessional==='function')refreshProfessional()}
+function refreshHud(){const put=(id,v)=>document.getElementById(id).textContent=v;put('opAvg',avgSeconds>0?(avgDistance/avgSeconds*1.943844).toFixed(1)+' kn':'—');let sensorFresh=sensorHeading!==null&&Date.now()-sensorTime<5000;let sensorText=sensorFresh?Math.round(sensorHeading)%360+'° · '+sensorKind:'—';put('opSensor',sensorText);put('normalSensor',sensorText);put('opWind',Number.isFinite(lastWeather?.wind_speed_10m)?(lastWeather.wind_speed_10m/1.852).toFixed(1)+' kn · modelo':'—');const fresh=OceanCore.fresh(pos);if(!fresh&&map.hasLayer(gpsMarker))map.removeLayer(gpsMarker);const kn=fresh&&Number.isFinite(pos.speed)&&pos.speed>=0?pos.speed*1.943844:null;const heading=fresh&&Number.isFinite(pos.course)&&kn!==null&&kn>=0.5?pos.course:null;for(const id of ['needle','opNeedle']){let el=document.getElementById(id);el.style.visibility=heading===null?'hidden':'visible';if(heading!==null){el.style.transformBox='view-box';el.style.transformOrigin='120px 120px';el.style.transform='rotate('+heading+'deg)';}}put('opSpeed',kn===null?'—':kn.toFixed(1));put('speed',kn===null?'—':kn.toFixed(1));put('opCourse',heading===null?'—':Math.round(heading)%360+'°');put('course',heading===null?'—':Math.round(heading)%360+'°');put('opHeading',heading===null?'COG no disponible':Math.round(heading)%360+'° · '+['N','NE','E','SE','S','SO','O','NO'][Math.round(heading/45)%8]);document.getElementById('opBar').style.width=(kn===null?0:Math.min(100,kn/40*100))+'%';put('opAccuracy',fresh?'±'+Math.round(pos.accuracy)+' m':'Sin señal reciente');let w=activeWp===null?null:typeof activeWp==='object'?activeWp:get('waypoints',[])[activeWp];put('opDestination',w?.name||'Sin destino');let nm=fresh&&w?L.latLng(pos.lat,pos.lng).distanceTo([w.lat,w.lng])/1852:null;put('opDistance',nm===null?'—':nm.toFixed(2)+' mn');if(multiPath.length){put('opDestination','Propuesta sin seguimiento');nm=null;put('opDistance',multiLength(multiPath).toFixed(2)+' mn total');}if(!multiPath.length&&routeOrigin&&routeDestination){put('opDestination','Destino en mapa');put('opDistance',multiLength(multiPoints).toFixed(2)+' mn por tramos');}put('opTrip',tracking?(trackDistance/1852).toFixed(2)+' mn':'Track inactivo');renderTrackControls();put('accuracy',fresh?Math.round(pos.accuracy):'—');if(typeof refreshProfessional==='function')refreshProfessional();refreshEta()}
 setInterval(refreshHud,1000);
 document.getElementById('opAutoTrack').checked=get('autoTrackOperation',true)!==false;routeUI();renderWaypoints();renderHistory();renderChecks();document.getElementById('waveLimit').value=alarmConfig.wave;document.getElementById('windLimit').value=alarmConfig.wind;loadWeather();loadSea();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js');

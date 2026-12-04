@@ -76,6 +76,11 @@ test('temporary GPS errors keep one watch; permission denial cancels pending aut
  clickOperation(w,'enterOperation');
  fail({code:3});clickOperation(w,'opRecenterBtn');
  assert.equal(watchers,1);assert.equal(cleared,0);
+ gps(w);
+ assert.equal(w.eval('tracking'),true);
+ assert.match(d.getElementById('opGpsStatus').textContent,/GPS activo/);
+ clickOperation(w,'opTrackBtn');
+ assert.equal(d.getElementById('followBtn').getAttribute('aria-pressed'),'true');
  fail({code:1});
  assert.equal(cleared,1);
  assert.match(d.getElementById('opGpsStatus').textContent,/denegado/);

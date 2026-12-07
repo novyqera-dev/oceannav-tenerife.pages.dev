@@ -66,6 +66,49 @@ if(navigator.onLine===false)setOperationMapStatus('Sin conexión: el mapa base n
 
 let gpsMarker=L.marker([28.01,-16.67],{interactive:false,icon:L.divIcon({className:'oceannav-current-position',iconSize:[18,18],iconAnchor:[9,9]})}),probe=L.marker([28.01,-16.67],{draggable:true,icon:L.divIcon({className:'probe',iconSize:[24,24]})}).addTo(map),trackLine=L.polyline([],{color:'#35d6c4',weight:4}).addTo(map);
 probe.on('dragend',()=>probeDepth(probe.getLatLng()));map.on('click',e=>{if(routePick){applyRoutePoint(e.latlng);return}probe.setLatLng(e.latlng);probeDepth(e.latlng)});
+// Leaflet still owns taps, dragging and pinch zoom. Claim only a held, steady
+// touch/pen on the map in an explicitly selected route-editing mode.
+function installRouteMapPress(container){
+  let press=null, suppress=null;
+  const holdMs=480, slop=10;
+  const moved=(e,p)=>Math.hypot(e.clientX-p.x,e.clientY-p.y)>slop;
+  const mapSurface=e=>!e.target.closest?.('.leaflet-control,.leaflet-interactive,.leaflet-popup');
+  container.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary){if(press)press.cancelled=true;return;}
+    suppress=null;
+    if(!routePick||!mapSurface(e)||!['touch','pen'].includes(e.pointerType)||e.button!==0)return;
+    press={id:e.pointerId,x:e.clientX,y:e.clientY,t:e.timeStamp,pick:routePick,cancelled:false};
+  },true);
+  container.addEventListener('pointermove',e=>{
+    if(press?.id===e.pointerId&&moved(e,press))press.cancelled=true;
+  },true);
+  const cancel=e=>{if(press?.id===e.pointerId)press=null;};
+  container.addEventListener('pointercancel',cancel,true);
+  container.addEventListener('lostpointercapture',cancel,true);
+  container.addEventListener('pointerup',e=>{
+    if(press?.id!==e.pointerId)return;
+    const candidate=press;
+    press=null;
+    if(candidate.cancelled||moved(e,candidate)||routePick!==candidate.pick)return;
+    if(e.timeStamp-candidate.t<holdMs)return;
+    suppress={x:e.clientX,y:e.clientY,t:e.timeStamp};
+    applyRoutePoint(map.mouseEventToLatLng(e));
+  },true);
+  container.addEventListener('contextmenu',e=>{
+    if(press&&mapSurface(e))e.preventDefault();
+  },true);
+  container.addEventListener('click',e=>{
+    if(!suppress)return;
+    const handled=suppress;
+    suppress=null;
+    if(e.timeStamp-handled.t>1000||moved(e,handled))return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  },true);
+  map.on('dragstart zoomstart',()=>{if(press)press.cancelled=true;});
+}
+installRouteMapPress(map.getContainer());
+
 function showView(id,btn){document.body.classList.remove('map-full');document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b===btn));if(id==='navigate')setTimeout(()=>map.invalidateSize(),80);if(id==='sea')loadSea()}function toggleMapFull(){document.body.classList.toggle('map-full');setTimeout(()=>map.invalidateSize(),120)}
 function startGPS(){
   if(!navigator.geolocation){gpsState='unsupported';renderTrackControls();return}
@@ -197,12 +240,18 @@ function toggleOperationRoute(force){
   document.body.classList.toggle('operation-route-open',show);
   document.getElementById('opRouteBtn').setAttribute('aria-expanded',String(show));
   if(!show){routePick=null;routeGPSPending=false;routeUI();}
+  else if(force!==true&&operationActive())beginRoutePick('stop');
 }
 function routeEntries(){return [...(routeOrigin?[{kind:'origin',p:routeOrigin,label:'Salida'}]:[]),...routeStops.map((p,index)=>({kind:'replace',p,index,label:'WP '+(index+1)})),...(routeDestination?[{kind:'destination',p:routeDestination,label:'Destino'}]:[])];}
 function routeUI(message){
-  const labels={origin:'Toca el mapa para fijar la salida.',destination:'Toca el mapa para fijar el destino.',stop:'Toca el mapa para añadir un waypoint. Puedes añadir varios.',replace:'Toca el mapa para recolocar el waypoint.'};
+  const labels={origin:'Salida: mantén pulsado o toca el punto en el mapa.',destination:'Destino: mantén pulsado o toca el punto en el mapa.',stop:'Waypoint: mantén pulsado o toca el mapa. Puedes añadir varios.',replace:'Mover waypoint: mantén pulsado o toca el punto nuevo.'};
   const status=document.getElementById('routePickStatus');
   status.textContent=message||(routePick?labels[routePick.kind]:routeGPSPending?'Esperando una posición GPS reciente…':'Elige un control para fijar o editar la ruta.');
+  const hint=document.getElementById('routeMapHint');
+  hint.hidden=!routePick;
+  hint.textContent=routePick?labels[routePick.kind]:'';
+  map.getContainer().classList.toggle('route-map-picking',!!routePick);
+
   for(const [id,kind] of [['routeMapStart','origin'],['routeMapDestination','destination'],['routeMapWaypoint','stop']])document.getElementById(id).setAttribute('aria-pressed',String(routePick?.kind===kind));
   const list=document.getElementById('routePoints');list.replaceChildren();
   multiMarkers.forEach(m=>map.removeLayer(m));multiMarkers=[];
@@ -247,7 +296,7 @@ function applyRoutePoint(p){
   if(kind==='replace'&&routeStops[index])routeStops[index]=point;
   if(kind==='stop'&&routeStops.length<98)routeStops.push(point);
   if(kind!=='stop'||routeStops.length===98)routePick=null;
-  commitRoute(kind==='stop'?(routePick?'Waypoint '+routeStops.length+' añadido. Toca otra vez para añadir otro.':'Se alcanzó el límite de 98 waypoints.'):kind==='replace'?'Waypoint recolocado.':kind==='origin'?'Salida fijada en el mapa.':'Destino fijado en el mapa.');
+  commitRoute(kind==='stop'?(routePick?'Waypoint '+routeStops.length+' añadido. Marca otro punto en el mapa.':'Se alcanzó el límite de 98 waypoints.'):kind==='replace'?'Waypoint recolocado.':kind==='origin'?'Salida fijada en el mapa.':'Destino fijado en el mapa.');
 }
 function setRouteOriginFromGPS(){
   if(!OceanCore.fresh(pos))return;

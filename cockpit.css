@@ -105,3 +105,9 @@ body.operation #operationControls{grid-template-columns:repeat(6,minmax(0,1fr))}
 }
 .route-eta-speed{display:flex;align-items:center;gap:8px;margin:.45rem 0;font-size:12px}
 .route-eta-speed input{width:5.5rem;padding:5px 8px;min-height:36px;margin:0}
+.route-map-picking{cursor:crosshair;-webkit-touch-callout:none;user-select:none}
+#routeMapHint:not([hidden]){
+  position:absolute;z-index:650;top:8px;left:8px;max-width:calc(100% - 68px);
+  padding:6px 9px;border-radius:7px;background:var(--panel);color:var(--ink);
+  border:1px solid var(--aqua);pointer-events:none;font:600 12px/1.35 system-ui,sans-serif;
+}

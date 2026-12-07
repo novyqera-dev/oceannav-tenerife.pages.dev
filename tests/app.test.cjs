@@ -183,3 +183,36 @@ test('a saved draft restores endpoints and waypoints without reviving active ETA
  assert.equal(q.document.getElementById('opEta').textContent,'Desactivado');
  await new Promise(resolve=>setImmediate(resolve));dom.window.close();reopened.window.close();
 });
+
+function pressEvent(w,type,{x=80,y=80,t=0,id=1,primary=true,kind='touch'}={}){
+ const e=new w.MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0});
+ Object.defineProperties(e,{pointerId:{value:id},isPrimary:{value:primary},pointerType:{value:kind},timeStamp:{value:t}});
+ return w.document.getElementById('map').dispatchEvent(e);
+}
+test('Ruta / WP arms placement; held touches give one point only and connect manual endpoints',async()=>{
+ const dom=setup(),w=dom.window,d=w.document;
+ clickOperation(w,'enterOperation');clickOperation(w,'opRouteBtn');
+ assert.equal(d.getElementById('routeMapWaypoint').getAttribute('aria-pressed'),'true');
+ assert.match(d.getElementById('routeMapHint').textContent,/mantén pulsado/);
+ const mark=(x,y)=>{pressEvent(w,'pointerdown',{x,y});pressEvent(w,'pointerup',{x,y,t:530});assert.equal(pressEvent(w,'click',{x,y,t:550}),false);};
+ clickOperation(w,'routeMapStart');mark(75,90);
+ clickOperation(w,'routeMapDestination');mark(190,190);
+ clickOperation(w,'routeMapWaypoint');mark(110,110);mark(150,160);
+ assert.equal(points(w).length,4);
+ assert.equal(w.eval('!!draftLayer'),true);
+ assert.equal(d.querySelectorAll('#routePoints li').length,4);
+ assert.equal(d.getElementById('routeReviewed').checked,false);
+ await new Promise(resolve=>setImmediate(resolve));dom.window.close();
+});
+test('moving, multi-touch, cancellation and closed edit mode do not place a held point',async()=>{
+ const dom=setup(),w=dom.window,d=w.document;
+ clickOperation(w,'enterOperation');clickOperation(w,'opRouteBtn');
+ pressEvent(w,'pointerdown');pressEvent(w,'pointermove',{x:120,t:80});pressEvent(w,'pointerup',{t:550});
+ pressEvent(w,'pointerdown');pressEvent(w,'pointerdown',{id:2,primary:false,t:30});pressEvent(w,'pointerup',{t:550});
+ pressEvent(w,'pointerdown');pressEvent(w,'pointercancel',{t:300});pressEvent(w,'pointerup',{t:550});
+ pressEvent(w,'pointerdown');clickOperation(w,'closeRouteEditor');pressEvent(w,'pointerup',{t:550});
+ pressEvent(w,'pointerdown');pressEvent(w,'pointerup',{t:550});
+ assert.equal(points(w).length,0);
+ assert.equal(d.getElementById('routeMapHint').hidden,true);
+ await new Promise(resolve=>setImmediate(resolve));dom.window.close();
+});

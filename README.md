@@ -1,6 +1,6 @@
 # OceanNav PRO
 
-Auxiliary marine navigation PWA for Tenerife. Current release: **16.0.0-rc.2** (Connected preview); Premium and Professional features included. Requires field acceptance before operational reliance.
+Auxiliary marine navigation PWA for Tenerife. Current release: **16.0.0-rc.4** (Connected preview); Premium and Professional features included. Requires field acceptance before operational reliance.
 
 ## Run and validate
 
@@ -59,3 +59,5 @@ Operation reserves a separate, resizable area for Leaflet: portrait keeps the ma
 By default, entering Operation starts a local track only after a reliable position arrives. Cancel while waiting or stop using the track button. The Bitácora checkbox disables future automatic starts. Tracks started in Operation are stopped and saved on exit; a track already active beforehand remains active. Export GPX explicitly from Bitácora. The PWA does not promise tracking with the screen locked or the browser suspended.
 
 Map tiles require internet. The map shows a retry control if tiles are unavailable; GPS and local data remain separate. This does not add offline nautical charts or change routing/safety acceptance requirements.
+
+In Operation, **Ruta / WP** opens the editor with waypoint placement ready. Select **Salida GPS**, **Salida en mapa** or **Destino en mapa** as needed. On the map, tap or hold and release to place a point; dragging and pinch zoom do not place a waypoint. Points remain an indicative sketch until separately reviewed against an official chart.

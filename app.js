@@ -41,9 +41,9 @@ function downloadDeparture(){let d=get('departure',null);if(!d){saveDeparture();
 const map=L.map('map',{zoomControl:false}).setView([28.01,-16.67],12);L.control.zoom({position:'bottomright'}).addTo(map);
 const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}).addTo(map);
 const bathyUrl='https://ows.emodnet-bathymetry.eu/wms';
-const bathy=L.tileLayer.wms(bathyUrl,{layers:'emodnet:mean_multicolour',format:'image/png',transparent:true,opacity:.62,attribution:'Batimetría: EMODnet Bathymetry'}).addTo(map);
+const bathy=L.tileLayer.wms(bathyUrl,{layers:'emodnet:mean_rainbowcolour',version:'1.1.1',format:'image/png',transparent:true,opacity:.75,attribution:'Batimetría: EMODnet Bathymetry'}).addTo(map);
 const relief=L.tileLayer.wms('https://wms.gebco.net/mapserv?',{layers:'GEBCO_LATEST',format:'image/png',transparent:true,opacity:.60,attribution:'Relieve submarino: GEBCO'});
-L.control.layers({'Mapa base':osm},{'Batimetría (EMODnet)':bathy,'Relieve submarino (GEBCO)':relief},{collapsed:true,position:'topright'}).addTo(map);
+L.control.layers({'Mapa base':osm},{'Batimetría color (EMODnet)':bathy,'Relieve submarino (GEBCO)':relief},{collapsed:true,position:'topright'}).addTo(map);
 let baseTilesLoaded=0,baseTilesFailed=0;
 osm.on('loading',()=>{baseTilesLoaded=0;baseTilesFailed=0;});
 osm.on('tileload',()=>{baseTilesLoaded++;});
@@ -65,7 +65,13 @@ window.addEventListener('online',()=>{if(operationActive())retryOperationMap()})
 if(navigator.onLine===false)setOperationMapStatus('Sin conexión: el mapa base no se descarga.');
 
 let gpsMarker=L.marker([28.01,-16.67],{interactive:false,icon:L.divIcon({className:'oceannav-current-position',iconSize:[18,18],iconAnchor:[9,9]})}),probe=L.marker([28.01,-16.67],{draggable:true,icon:L.divIcon({className:'probe',iconSize:[24,24]})}).addTo(map),trackLine=L.polyline([],{color:'#35d6c4',weight:4}).addTo(map);
-probe.on('dragend',()=>probeDepth(probe.getLatLng()));map.on('click',e=>{if(routePick){applyRoutePoint(e.latlng);return}probe.setLatLng(e.latlng);probeDepth(e.latlng)});
+probe.bindTooltip('',{permanent:true,direction:'top',offset:[0,-4],className:'depth-cursor',interactive:false,opacity:1});
+probe.closeTooltip();
+let probeAnimation=null;
+probe.on('click',()=>probeDepth(probe.getLatLng()));
+probe.on('drag',()=>{if(probeAnimation!==null)return;probeAnimation=requestAnimationFrame(()=>{probeAnimation=null;probeDepth(probe.getLatLng())})});
+probe.on('dragend',()=>{if(probeAnimation!==null){cancelAnimationFrame(probeAnimation);probeAnimation=null}probeDepth(probe.getLatLng())});
+map.on('click',e=>{if(routePick){applyRoutePoint(e.latlng);return}probe.setLatLng(e.latlng);probeDepth(e.latlng)});
 // Leaflet still owns taps, dragging and pinch zoom. Claim only a held, steady
 // touch/pen on the map in an explicitly selected route-editing mode.
 function installRouteMapPress(container){
@@ -140,7 +146,7 @@ function fix(p){
     gpsMarker.setLatLng(pos).addTo(map);
     if(firstUsable){
       if(!operationActive()||followGPS) centerOnGPS(true);
-      map._hasGPS=true;probe.setLatLng(pos);probeDepth(pos);
+      map._hasGPS=true;
     }else if(operationActive()&&followGPS)centerOnGPS(false);
     if(operationAutoPending&&operationActive()) startTrack();
     if(tracking){sampleAverage(p);recordTrackFix();}
@@ -149,9 +155,47 @@ function fix(p){
   if(document.getElementById('connectionToken').value)loadWeather();
   if(typeof tickProfessional==='function')tickProfessional();
 }
-function wmsDepth(ll){let b=map.getBounds(),s=map.getSize(),p=map.latLngToContainerPoint(ll),q='SERVICE=WMS&VERSION=1.1.1&REQUEST=GetFeatureInfo&LAYERS=emodnet:mean&QUERY_LAYERS=emodnet:mean&STYLES=&BBOX='+[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].join(',')+'&WIDTH='+s.x+'&HEIGHT='+s.y+'&SRS=EPSG:4326&FORMAT=image/png&INFO_FORMAT=text/plain&X='+Math.round(p.x)+'&Y='+Math.round(p.y);return fetch(bathyUrl+'?'+q).then(r=>r.text()).then(t=>{let m=t.match(/Depth\s*=\s*(-?[\d.]+)/i);return m?Number(m[1]):null})}
-let depthQuerySequence=0;
-function probeDepth(ll){const version=++depthQuerySequence;const el=document.getElementById('probeDepth');el.textContent='Consultando modelo en '+ll.lat.toFixed(5)+', '+ll.lng.toFixed(5)+'…';wmsDepth(ll).then(d=>{if(version!==depthQuerySequence)return;el.textContent=d===null?'Sin dato numérico de profundidad para este punto.':d>=0?'El modelo indica terreno a nivel del mar o sobre él; no hay profundidad submarina disponible.':Math.abs(d).toFixed(0)+' m de profundidad modelada aproximada · '+ll.lat.toFixed(5)+', '+ll.lng.toFixed(5)+'. No es una medición de sonda.'}).catch(()=>{if(version===depthQuerySequence)el.textContent='No se pudo consultar la batimetría. Comprueba la conexión.'})}
+// A single fixed local-region asset; no cursor/GPS coords in the request.
+let depthGrid=null,depthLoad=null,depthRetryAt=0,probeHasSelection=false;
+function requestDepthGrid(){
+  if(depthGrid||depthLoad||Date.now()<depthRetryAt)return;
+  depthLoad=fetch(new URL('./data/tenerife-emodnet-2024-v2.odb',document.baseURI),{signal:AbortSignal.timeout(7000)})
+    .then(r=>{if(!r.ok)throw Error('Batimetría no disponible');return r.arrayBuffer()})
+    .then(b=>{depthGrid=OceanDepth.decode(b)})
+    .catch(()=>{depthRetryAt=Date.now()+15000})
+    .finally(()=>{depthLoad=null;if(probeHasSelection)renderProbeDepth(probe.getLatLng(),false);renderBoatDepth(false)});
+}
+function positionDepth(ll,load=true){
+  if(!ll||!Number.isFinite(ll.lat)||!Number.isFinite(ll.lng)||ll.lat<OceanDepth.SCOPE.south||ll.lat>OceanDepth.SCOPE.north||ll.lng<OceanDepth.SCOPE.west||ll.lng>OceanDepth.SCOPE.east)return {state:'out'};
+  if(depthGrid)return OceanDepth.estimate(depthGrid,ll);
+  if(load)requestDepthGrid();
+  return {state:depthLoad?'loading':'unavailable'};
+}
+function depthReadout(id,value){
+  const el=document.getElementById(id);
+  if(el.textContent!==value)el.textContent=value;
+}
+function renderProbeDepth(ll,load=true){
+  const result=positionDepth(ll,load),value=OceanDepth.format(result);
+  for(const id of ['probeDepth','opProbeDepth'])depthReadout(id,result.state==='ok'?value:'—');
+  depthReadout('depthDetailValue',value);
+  depthReadout('depthDetailCoords','Punto del cursor: '+ll.lat.toFixed(5)+'°, '+ll.lng.toFixed(5)+'°');
+  depthReadout('depthDetailQuality',result.interpolated?'Celda modelada/interpolada en la fuente.':'');
+  if(result.state==='ok')probe.setTooltipContent(value).openTooltip();
+  else probe.setTooltipContent('').closeTooltip();
+}
+function probeDepth(ll){probeHasSelection=true;renderProbeDepth(ll)}
+function renderBoatDepth(load=true){
+  const result=OceanDepth.eligiblePosition(pos)&&gpsState==='ready'?positionDepth(pos,load):{state:'gps'};
+  const value=OceanDepth.format(result)+(result.interpolated?' · interp.':'');
+  for(const id of ['boatDepth','opBoatDepth'])depthReadout(id,result.state==='ok'?OceanDepth.format(result):'—');
+  depthReadout('depthDetailBoat','GPS: '+value);
+}
+function openDepthInfo(){
+  const dialog=document.getElementById('depthInfo');
+  if(!dialog.open)dialog.showModal();
+}
+window.addEventListener('online',()=>{depthRetryAt=0;if(probeHasSelection)renderProbeDepth(probe.getLatLng());renderBoatDepth()});
 
 function saveWaypoint(){if(!pos){startGPS();alert('Activa el GPS y espera la posición antes de guardar un punto.');return}let name=document.getElementById('wpName').value.trim().slice(0,80)||'Punto '+new Date().toLocaleTimeString();let wps=get('waypoints',[]);wps.push({name,lat:pos.lat,lng:pos.lng});store('waypoints',wps);document.getElementById('wpName').value='';renderWaypoints();activeWp=wps.length-1;document.getElementById('wpSelect').value=activeWp;selectWaypoint()}
 function renderWaypoints(){let s=document.getElementById('wpSelect'),wps=get('waypoints',[]).filter(OceanCore.validPoint);s.innerHTML='<option value="">Sin destino</option>'+wps.map((w,i)=>'<option value="'+i+'">'+escapeHTML(w.name)+'</option>').join('')}
@@ -405,6 +449,6 @@ function resizeOperation(){
 }
 if(window.ResizeObserver)new ResizeObserver(resizeOperation).observe(document.getElementById('map'));
 window.addEventListener('resize',resizeOperation);
-function refreshHud(){const put=(id,v)=>document.getElementById(id).textContent=v;put('opAvg',avgSeconds>0?(avgDistance/avgSeconds*1.943844).toFixed(1)+' kn':'—');let sensorFresh=sensorHeading!==null&&Date.now()-sensorTime<5000;let sensorText=sensorFresh?Math.round(sensorHeading)%360+'° · '+sensorKind:'—';put('opSensor',sensorText);put('normalSensor',sensorText);put('opWind',Number.isFinite(lastWeather?.wind_speed_10m)?(lastWeather.wind_speed_10m/1.852).toFixed(1)+' kn · modelo':'—');const fresh=OceanCore.fresh(pos);if(!fresh&&map.hasLayer(gpsMarker))map.removeLayer(gpsMarker);const kn=fresh&&Number.isFinite(pos.speed)&&pos.speed>=0?pos.speed*1.943844:null;const heading=fresh&&Number.isFinite(pos.course)&&kn!==null&&kn>=0.5?pos.course:null;for(const id of ['needle','opNeedle']){let el=document.getElementById(id);el.style.visibility=heading===null?'hidden':'visible';if(heading!==null){el.style.transformBox='view-box';el.style.transformOrigin='120px 120px';el.style.transform='rotate('+heading+'deg)';}}put('opSpeed',kn===null?'—':kn.toFixed(1));put('speed',kn===null?'—':kn.toFixed(1));put('opCourse',heading===null?'—':Math.round(heading)%360+'°');put('course',heading===null?'—':Math.round(heading)%360+'°');put('opHeading',heading===null?'COG no disponible':Math.round(heading)%360+'° · '+['N','NE','E','SE','S','SO','O','NO'][Math.round(heading/45)%8]);document.getElementById('opBar').style.width=(kn===null?0:Math.min(100,kn/40*100))+'%';put('opAccuracy',fresh?'±'+Math.round(pos.accuracy)+' m':'Sin señal reciente');let w=activeWp===null?null:typeof activeWp==='object'?activeWp:get('waypoints',[])[activeWp];put('opDestination',w?.name||'Sin destino');let nm=fresh&&w?L.latLng(pos.lat,pos.lng).distanceTo([w.lat,w.lng])/1852:null;put('opDistance',nm===null?'—':nm.toFixed(2)+' mn');if(multiPath.length){put('opDestination','Propuesta sin seguimiento');nm=null;put('opDistance',multiLength(multiPath).toFixed(2)+' mn total');}if(!multiPath.length&&routeOrigin&&routeDestination){put('opDestination','Destino en mapa');put('opDistance',multiLength(multiPoints).toFixed(2)+' mn por tramos');}put('opTrip',tracking?(trackDistance/1852).toFixed(2)+' mn':'Track inactivo');renderTrackControls();put('accuracy',fresh?Math.round(pos.accuracy):'—');if(typeof refreshProfessional==='function')refreshProfessional();refreshEta()}
+function refreshHud(){const put=(id,v)=>document.getElementById(id).textContent=v;put('opAvg',avgSeconds>0?(avgDistance/avgSeconds*1.943844).toFixed(1)+' kn':'—');let sensorFresh=sensorHeading!==null&&Date.now()-sensorTime<5000;let sensorText=sensorFresh?Math.round(sensorHeading)%360+'° · '+sensorKind:'—';put('opSensor',sensorText);put('normalSensor',sensorText);put('opWind',Number.isFinite(lastWeather?.wind_speed_10m)?(lastWeather.wind_speed_10m/1.852).toFixed(1)+' kn · modelo':'—');const fresh=OceanCore.fresh(pos);if(!fresh&&map.hasLayer(gpsMarker))map.removeLayer(gpsMarker);const kn=fresh&&Number.isFinite(pos.speed)&&pos.speed>=0?pos.speed*1.943844:null;const heading=fresh&&Number.isFinite(pos.course)&&kn!==null&&kn>=0.5?pos.course:null;for(const id of ['needle','opNeedle']){let el=document.getElementById(id);el.style.visibility=heading===null?'hidden':'visible';if(heading!==null){el.style.transformBox='view-box';el.style.transformOrigin='120px 120px';el.style.transform='rotate('+heading+'deg)';}}put('opSpeed',kn===null?'—':kn.toFixed(1));put('speed',kn===null?'—':kn.toFixed(1));put('opCourse',heading===null?'—':Math.round(heading)%360+'°');put('course',heading===null?'—':Math.round(heading)%360+'°');put('opHeading',heading===null?'COG no disponible':Math.round(heading)%360+'° · '+['N','NE','E','SE','S','SO','O','NO'][Math.round(heading/45)%8]);document.getElementById('opBar').style.width=(kn===null?0:Math.min(100,kn/40*100))+'%';put('opAccuracy',fresh?'±'+Math.round(pos.accuracy)+' m':'Sin señal reciente');let w=activeWp===null?null:typeof activeWp==='object'?activeWp:get('waypoints',[])[activeWp];put('opDestination',w?.name||'Sin destino');let nm=fresh&&w?L.latLng(pos.lat,pos.lng).distanceTo([w.lat,w.lng])/1852:null;put('opDistance',nm===null?'—':nm.toFixed(2)+' mn');if(multiPath.length){put('opDestination','Propuesta sin seguimiento');nm=null;put('opDistance',multiLength(multiPath).toFixed(2)+' mn total');}if(!multiPath.length&&routeOrigin&&routeDestination){put('opDestination','Destino en mapa');put('opDistance',multiLength(multiPoints).toFixed(2)+' mn por tramos');}put('opTrip',tracking?(trackDistance/1852).toFixed(2)+' mn':'Track inactivo');renderTrackControls();put('accuracy',fresh?Math.round(pos.accuracy):'—');if(typeof refreshProfessional==='function')refreshProfessional();refreshEta();renderBoatDepth()}
 setInterval(refreshHud,1000);
 document.getElementById('opAutoTrack').checked=get('autoTrackOperation',true)!==false;routeUI();renderWaypoints();renderHistory();renderChecks();document.getElementById('waveLimit').value=alarmConfig.wave;document.getElementById('windLimit').value=alarmConfig.wind;loadWeather();loadSea();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js');

@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{JSDOM}=require('jsdom');
-function setup(saved={}){const dom=new JSDOM(fs.readFileSync('index.html','utf8'),{url:'https://oceannav.example/',runScripts:'outside-only',pretendToBeVisual:true});const w=dom.window;w.matchMedia=()=>({matches:true,addEventListener(){}});w.alert=()=>{};w.confirm=()=>true;w.fetch=async()=>({ok:false,status:503,json:async()=>({error:'Unavailable'}),text:async()=>''});w.setInterval=()=>0;w.ResizeObserver=class{observe(){}};w.SVGSVGElement.prototype.createSVGRect=()=>({});w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w.navigator.geolocation={watchPosition:()=>1,clearWatch(){}};w.navigator.clipboard={writeText:async()=>{}};for(const[k,v]of Object.entries(saved))w.localStorage.setItem('oceannav-'+k,JSON.stringify(v));for(const script of ['vendor/leaflet.js','nav-core.js','app.js','professional.js','connected.js'])vm.runInContext(fs.readFileSync(script,'utf8'),dom.getInternalVMContext(),{filename:script});return dom}
+function setup(saved={}){const dom=new JSDOM(fs.readFileSync('index.html','utf8'),{url:'https://oceannav.example/',runScripts:'outside-only',pretendToBeVisual:true});const w=dom.window;w.matchMedia=()=>({matches:true,addEventListener(){}});w.alert=()=>{};w.confirm=()=>true;w.fetch=async()=>({ok:false,status:503,json:async()=>({error:'Unavailable'}),text:async()=>''});w.setInterval=()=>0;w.ResizeObserver=class{observe(){}};w.SVGSVGElement.prototype.createSVGRect=()=>({});w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w.navigator.geolocation={watchPosition:()=>1,clearWatch(){}};w.navigator.clipboard={writeText:async()=>{}};for(const[k,v]of Object.entries(saved))w.localStorage.setItem('oceannav-'+k,JSON.stringify(v));for(const script of ['vendor/leaflet.js','nav-core.js','bathymetry.js','app.js','professional.js','connected.js'])vm.runInContext(fs.readFileSync(script,'utf8'),dom.getInternalVMContext(),{filename:script});return dom}
 function gps(w,{lat=28.01,lng=-16.67,accuracy=5,speed=5,heading=90,time=Date.now()}={}){w.eval(`fix({coords:{latitude:${lat},longitude:${lng},accuracy:${accuracy},speed:${speed},heading:${heading}},timestamp:${time}})`)}
 test('app initialises every section and receives GPS without a ReferenceError',async()=>{const dom=setup(),w=dom.window;gps(w);assert.equal(w.document.getElementById('speed').textContent,'9.7');assert.equal(w.eval('followGPS'),true);assert.equal(w.document.getElementById('course').textContent,'90°');assert.equal(w.document.querySelectorAll('#needle,#opNeedle').length,2);await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
 test('no compass data is invented at rest; expired GPS is withdrawn',async()=>{const dom=setup(),w=dom.window;gps(w,{speed:0});assert.equal(w.document.getElementById('course').textContent,'—');w.eval('pos.time=Date.now()-30000;refreshHud()');assert.equal(w.document.getElementById('speed').textContent,'—');assert.equal(w.document.getElementById('accuracy').textContent,'—');await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
@@ -14,7 +14,17 @@ test('invalid stored arrays fall back; local storage failures are visible',async
 test('saved route restores geometry offline and always clears route review',async()=>{const dom=setup(),w=dom.window;w.eval('routeOrigin={lat:28,lng:-16};routeDestination={lat:28.01,lng:-16};syncRoute();multiPath=[...multiPoints];saveMulti();clearMulti();loadMulti()');assert.equal(w.eval('multiPath.length'),2);assert.equal(w.document.getElementById('routeReviewed').checked,false);assert.ok(w.document.getElementById('multiStatus').textContent.includes('Sin verificación actual'));await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
 test('sensor orientation stays distinct from COG and expires independently',async()=>{const dom=setup(),w=dom.window;gps(w,{heading:90});w.eval('readOrientation({absolute:true,alpha:180});refreshHud()');assert.equal(w.document.getElementById('course').textContent,'90°');assert.ok(w.document.getElementById('opSensor').textContent.startsWith('180°'));w.eval('sensorTime=Date.now()-6000;refreshHud()');assert.equal(w.document.getElementById('opSensor').textContent,'—');await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
 test('stored active MOB is restored but an anchor watch must be armed again',async()=>{const dom=setup({mob:{lat:28,lng:-16,time:Date.now(),accuracy:5,active:true},anchor:{lat:28,lng:-16,radius:60}}),w=dom.window;assert.equal(w.eval('mob.active'),true);assert.equal(w.eval('anchor'),null);assert.ok(w.document.getElementById('anchorStatus').textContent.includes('vuelve a activar'));await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
-test('depth query uses the numeric EMODnet mean layer; RGB colour bands never become depth',async()=>{const dom=setup(),w=dom.window;let queried='';w.fetch=async u=>{queried=String(u);return{text:async()=>"Depth = -344.3999938964844"}};assert.equal(await w.eval('wmsDepth(L.latLng(28,-16))'),-344.3999938964844);assert.ok(queried.includes('QUERY_LAYERS=emodnet:mean&'));w.fetch=async()=>({text:async()=> 'RED_BAND = 91.0\nGREEN_BAND = 162.0'});assert.equal(await w.eval('wmsDepth(L.latLng(28,-16))'),null);await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
+test('EMODnet uses a fixed local grid, separate from the rainbow layer',async()=>{
+ const dom=setup(),w=dom.window,requests=[];
+ const f=fs.readFileSync('data/tenerife-emodnet-2024-v2.odb');
+ w.fetch=async url=>{requests.push(String(url));return {ok:true,arrayBuffer:async()=>f.buffer.slice(f.byteOffset,f.byteOffset+f.length)}};
+ assert.equal(w.eval('bathy.wmsParams.layers'),'emodnet:mean_rainbowcolour');
+ w.eval("map.fire('click',{latlng:L.latLng(27.98,-16.70)})");
+ await w.eval('depthLoad');
+ assert.deepEqual(requests,['https://oceannav.example/data/tenerife-emodnet-2024-v2.odb']);
+ assert.equal(w.document.getElementById('probeDepth').textContent,'704,2 m');
+ await new Promise(resolve=>setImmediate(resolve));dom.window.close();
+});
 test('emergency text identifies stale location and live GPS marker is withdrawn',async()=>{const dom=setup(),w=dom.window;gps(w);assert.ok(w.eval('emergencyText()').includes('posición GPS reciente'));w.eval('pos.time=Date.now()-30000;refreshHud()');assert.ok(w.eval('emergencyText()').includes('ÚLTIMA POSICIÓN CONOCIDA, NO ACTUAL'));assert.equal(w.eval('map.hasLayer(gpsMarker)'),false);await new Promise(resolve=>setImmediate(resolve));dom.window.close()});
 function clickOperation(w,id){w.eval(w.document.getElementById(id).getAttribute('onclick'))}
 test('operation starts GPS and track on first reliable fix, and stop persists without a forced download',async()=>{
@@ -214,5 +224,29 @@ test('moving, multi-touch, cancellation and closed edit mode do not place a held
  pressEvent(w,'pointerdown');pressEvent(w,'pointerup',{t:550});
  assert.equal(points(w).length,0);
  assert.equal(d.getElementById('routeMapHint').hidden,true);
+ await new Promise(resolve=>setImmediate(resolve));dom.window.close();
+});
+test('compact depth readouts are independent in both modes and never retain an old reading',async()=>{
+ const dom=setup(),w=dom.window,d=w.document;
+ const f=fs.readFileSync('data/tenerife-emodnet-2024-v2.odb');
+ w.gridData=f.buffer.slice(f.byteOffset,f.byteOffset+f.length);
+ w.eval('depthGrid=OceanDepth.decode(gridData)');
+ const value=id=>d.getElementById(id).textContent;
+ w.eval("map.fire('click',{latlng:L.latLng(27.98,-16.70)})");
+ assert.equal(value('probeDepth'),'704,2 m');assert.equal(value('opProbeDepth'),'704,2 m');
+ assert.equal(d.querySelector('.depth-cursor').textContent,'704,2 m');
+ assert.match(value('depthDetailCoords'),/27.98000.*-16.70000/);
+ w.navigator.geolocation.watchPosition=()=>1;
+ clickOperation(w,'enterOperation');gps(w,{lat:27.94,lng:-16.58});
+ assert.equal(value('boatDepth'),'1706,6 m');assert.equal(value('opBoatDepth'),'1706,6 m');
+ assert.equal(value('opProbeDepth'),'704,2 m');
+ w.eval('probe.setLatLng([28.003,-16.653]);probe.fire("dragend")');
+ assert.equal(value('opProbeDepth'),'1,23 m');assert.match(value('depthDetailQuality'),/interpolada/);
+ assert.equal(value('opBoatDepth'),'1706,6 m');
+ w.eval('pos.time=Date.now()-13001;refreshHud()');assert.equal(value('opBoatDepth'),'—');
+ gps(w,{lat:28.0089,lng:-16.658});assert.equal(value('opBoatDepth'),'—');
+ w.eval("map.fire('click',{latlng:L.latLng(28.0089,-16.658)})");
+ assert.equal(value('probeDepth'),'—');assert.equal(value('depthDetailValue'),'Sin dato');
+ assert.equal(d.querySelector('.depth-cursor'),null);
  await new Promise(resolve=>setImmediate(resolve));dom.window.close();
 });

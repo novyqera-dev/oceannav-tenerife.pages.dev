@@ -111,3 +111,27 @@ body.operation #operationControls{grid-template-columns:repeat(6,minmax(0,1fr))}
   padding:6px 9px;border-radius:7px;background:var(--panel);color:var(--ink);
   border:1px solid var(--aqua);pointer-events:none;font:600 12px/1.35 system-ui,sans-serif;
 }
+
+.leaflet-tooltip.depth-cursor{pointer-events:none;background:#071c2c;color:#f3f8fc;border-color:#7898ac;box-shadow:none;padding:3px 6px;font-size:clamp(10px,2.4vw,12px);max-width:225px;white-space:normal;text-align:center}.leaflet-tooltip-top.depth-cursor::before{border-top-color:#071c2c}.depth-operation{font-size:.77rem;margin:.25rem 0;color:#eaf7ff}.depth-operation small{display:inline;margin-left:.35rem;color:#c3d9e8}.depth-readings p{margin:.4rem 0}
+.depth-strip{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr auto;gap:6px;align-items:center;margin:.45rem 0}
+.depth-strip>div{min-width:0;padding:4px 8px;border-left:2px solid #65b8cf;line-height:1.2}
+.depth-strip small,.depth-strip b{display:block;color:var(--ink);font-variant-numeric:tabular-nums}
+.depth-strip small{font-size:.77rem;opacity:.85}
+.depth-strip b{font-size:clamp(.85rem,3.8vw,1.24rem);margin-top:3px;overflow-wrap:anywhere}
+.depth-strip button{min-height:44px}
+body.operation #operationControls .depth-strip{margin:0}
+.depth-info{max-width:min(38rem,92vw);max-height:85dvh;margin:auto;padding:1rem;border:1px solid #658fa7;border-radius:12px;background:#102532;color:#f3f8fc;line-height:1.45}
+.depth-info::backdrop{background:#0009}
+.depth-info a{color:#a7eaff}
+.depth-info h2{margin:.5rem 0}
+.depth-close{float:right}
+#depthDetailValue{font-size:1.45rem;color:#a7eaff}
+
+/* Compact depth readouts; the data source remains in the details panel and on the map credit. */
+.leaflet-tooltip.depth-cursor{font-size:.7rem;line-height:1.2;padding:2px 5px;max-width:none;white-space:nowrap}
+.leaflet-tooltip.depth-cursor:empty,.leaflet-tooltip.depth-cursor:has(.leaflet-tooltip-content:empty){visibility:hidden}
+.depth-strip,.card.depth-strip{grid-template-columns:max-content max-content 32px;width:max-content;max-width:100%;margin:.2rem 0;padding:0 3px;gap:8px;align-items:center;border:0;background:transparent;box-shadow:none}
+.depth-strip>div{display:flex;align-items:center;gap:3px;padding:0;border-left:0;white-space:nowrap}
+.depth-strip .depth-icon{display:inline-flex;align-items:center;opacity:.72;font-size:.8rem;color:var(--ink)}
+.depth-strip b{font-size:.8rem;margin:0;font-weight:650;line-height:1.2}
+.depth-strip button,body.operation #operationControls .depth-strip button{display:inline-flex;align-items:center;justify-content:center;min-height:32px;width:32px;padding:0;background:transparent;border:0;box-shadow:none;color:var(--ink);font-size:.9rem}
